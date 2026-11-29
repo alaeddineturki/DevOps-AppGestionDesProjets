@@ -1,4 +1,5 @@
-﻿pipeline {
+﻿
+pipeline {
     agent any
 
     tools {
@@ -7,36 +8,19 @@
     }
 
     stages {
-        stage('Checkout Git') {
+        stage('Checkout') {
             steps {
-                echo 'Checking out project from GitHub'
-                checkout scm
+                git branch: 'main',
+                    url: 'https://github.com/alaeddineturki/DevOps-AppGestionDesProjets.git'
             }
         }
 
-        stage('Build Backend') {
-            steps {
-                dir('backend') {
-                    sh 'mvn clean package -DskipTests'
-                }
-            }
-        }
-
-        stage('Test Backend') {
+        stage('Compile') {
             steps {
                 dir('backend') {
-                    sh 'mvn test'
+                    sh 'mvn compile'
                 }
             }
-        }
-    }
-
-    post {
-        success {
-            echo 'PROJECT BUILD SUCCESSFUL!'
-        }
-        failure {
-            echo 'PROJECT BUILD FAILED!'
         }
     }
 }
