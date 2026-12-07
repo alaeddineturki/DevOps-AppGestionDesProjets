@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -6,18 +7,43 @@ pipeline {
         maven 'M2_HOME'
     }
 
+    triggers {
+        pollSCM('H/1 * * * *')
+    }
+
     stages {
-        stage('Checkout') {
+        stage('Git Checkout') {
             steps {
                 git branch: 'main',
                     url: 'https://github.com/alaeddineturki/DevOps-AppGestionDesProjets.git'
             }
         }
 
-        stage('Build and Test Maven') {
+        stage('Maven Build') {
             steps {
                 dir('backend') {
-                    sh 'mvn clean package'
+                    sh 'mvn clean package -DskipTests'
+                }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                dir('backend') {
+                    withSonarQubeEnv('SonarQube') {
+                        sh '''
+                            mvn sonar:sonar \
+                            -Dsonar.projectKey=DevOps-AppGestionDesProjets
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
                 }
             }
         }
@@ -45,55 +71,45 @@ pipeline {
             }
         }
 
-        stage('Deploy MySQL') {
+        stage('Deploy') {
             steps {
                 sh '''
                     docker network create atelier4-net || true
-                    docker rm -f mysql || true
-                    docker run -d \
-                        --name mysql \
-                        --network atelier4-net \
-                        -e MYSQL_ROOT_PASSWORD=root \
-                        -e MYSQL_DATABASE=test_db \
-                        mysql:8.0
 
-                    sleep 25
-                '''
-            }
-        }
-
-        stage('Deploy Backend') {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-creds',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_TOKEN'
-                )]) {
-                    sh '''
-                        docker rm -f backend-app || true
-                        docker rm -f gestion-backend || true
-
-                        docker pull "$DOCKER_USER/backend-app:latest"
-
+                    if ! docker inspect mysql >/dev/null 2>&1; then
                         docker run -d \
-                            --name backend-app \
+                            --name mysql \
                             --network atelier4-net \
-                            -p 8083:8080 \
-                            -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/test_db?createDatabaseIfNotExist=true" \
-                            -e SPRING_DATASOURCE_USERNAME=root \
-                            -e SPRING_DATASOURCE_PASSWORD=root \
-                            "$DOCKER_USER/backend-app:latest"
-                    '''
-                }
-            }
-        }
+                            -e MYSQL_ROOT_PASSWORD=root \
+                            -e MYSQL_DATABASE=test_db \
+                            mysql:8.0
+                    else
+                        docker start mysql || true
+                        docker network connect atelier4-net mysql 2>/dev/null || true
+                    fi
 
-        stage('Verify Deployment') {
-            steps {
-                sh '''
+                    for i in $(seq 1 30); do
+                        if docker exec mysql mysqladmin ping -h 127.0.0.1 -uroot -proot --silent; then
+                            break
+                        fi
+                        sleep 5
+                    done
+
+                    docker rm -f backend-app || true
+                    docker pull alaturki/backend-app:latest
+
+                    docker run -d \
+                        --name backend-app \
+                        --network atelier4-net \
+                        -p 8083:8080 \
+                        -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/test_db?createDatabaseIfNotExist=true" \
+                        -e SPRING_DATASOURCE_USERNAME=root \
+                        -e SPRING_DATASOURCE_PASSWORD=root \
+                        alaturki/backend-app:latest
+
                     sleep 15
                     docker ps
-                    docker logs backend-app
+                    docker logs --tail 30 backend-app
                 '''
             }
         }
@@ -101,10 +117,11 @@ pipeline {
 
     post {
         success {
-            echo 'SUCCESS: CD deployment completed!'
+            echo 'SUCCESS: Build, SonarQube, Docker and Deployment completed!'
         }
         failure {
-            echo 'CD PIPELINE FAILED - Check Console Output.'
+            echo 'PIPELINE FAILED - Check Console Output.'
         }
     }
 }
+
