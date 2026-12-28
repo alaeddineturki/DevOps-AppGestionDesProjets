@@ -11,6 +11,16 @@ pipeline {
         pollSCM('H/1 * * * *')
     }
 
+    options {
+        disableConcurrentBuilds()
+    }
+
+    // The VM cannot run SonarQube and Minikube together: start SonarQube before ticking FULL_PIPELINE
+    parameters {
+        booleanParam(name: 'FULL_PIPELINE', defaultValue: false,
+            description: 'Also run SonarQube, Docker Hub push and the plain Docker deployment')
+    }
+
     stages {
         stage('Git Checkout') {
             steps {
@@ -22,12 +32,13 @@ pipeline {
         stage('Maven Build') {
             steps {
                 dir('backend') {
-                    sh 'mvn clean package -DskipTests'
+                    sh 'MAVEN_OPTS=-Xmx384m mvn -B clean package -DskipTests'
                 }
             }
         }
 
         stage('SonarQube Analysis') {
+            when { expression { params.FULL_PIPELINE } }
             steps {
                 dir('backend') {
                     withSonarQubeEnv('SonarQube') {
@@ -41,6 +52,7 @@ pipeline {
         }
 
         stage('Quality Gate') {
+            when { expression { params.FULL_PIPELINE } }
             steps {
                 timeout(time: 5, unit: 'MINUTES') {
                     waitForQualityGate abortPipeline: true
@@ -49,12 +61,14 @@ pipeline {
         }
 
         stage('Docker Build') {
+            when { expression { params.FULL_PIPELINE } }
             steps {
                 sh 'docker build -t backend-app:latest ./backend'
             }
         }
 
         stage('Docker Push') {
+            when { expression { params.FULL_PIPELINE } }
             steps {
                 withCredentials([usernamePassword(
                     credentialsId: 'dockerhub-creds',
@@ -71,7 +85,14 @@ pipeline {
             }
         }
 
-        stage('Deploy') {
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh 'sh k8s/deploy-backend.sh "$BUILD_NUMBER"'
+            }
+        }
+
+        stage('Docker Deploy') {
+            when { expression { params.FULL_PIPELINE } }
             steps {
                 sh '''
                     docker network create atelier4-net || true
@@ -117,7 +138,7 @@ pipeline {
 
     post {
         success {
-            echo 'SUCCESS: Build, SonarQube, Docker and Deployment completed!'
+            echo 'SUCCESS: Pipeline completed!'
         }
         failure {
             echo 'PIPELINE FAILED - Check Console Output.'
