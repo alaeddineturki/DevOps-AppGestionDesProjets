@@ -15,10 +15,9 @@ pipeline {
         disableConcurrentBuilds()
     }
 
-    // The VM cannot run SonarQube and Minikube together: start SonarQube before ticking FULL_PIPELINE
     parameters {
         booleanParam(name: 'FULL_PIPELINE', defaultValue: false,
-            description: 'Also run SonarQube, Docker Hub push and the plain Docker deployment')
+            description: 'Also run the Docker Hub push and the plain Docker deployment')
     }
 
     stages {
@@ -29,21 +28,33 @@ pipeline {
             }
         }
 
-        stage('Maven Build') {
+        stage('Maven Build and Tests') {
             steps {
                 dir('backend') {
-                    sh 'MAVEN_OPTS=-Xmx384m mvn -B clean package -DskipTests'
+                    sh 'MAVEN_OPTS=-Xmx384m mvn -B clean package'
+                }
+            }
+        }
+
+        stage('Check SonarQube') {
+            steps {
+                script {
+                    env.SONAR_UP = sh(returnStatus: true,
+                        script: 'curl -fsS -m 15 http://192.168.33.10:9000/api/system/status | grep -q UP') == 0 ? 'true' : 'false'
+                    if (env.SONAR_UP == 'false') {
+                        unstable('SonarQube is not running: analysis and quality gate skipped')
+                    }
                 }
             }
         }
 
         stage('SonarQube Analysis') {
-            when { expression { params.FULL_PIPELINE } }
+            when { expression { env.SONAR_UP == 'true' } }
             steps {
                 dir('backend') {
                     withSonarQubeEnv('SonarQube') {
                         sh '''
-                            mvn org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar \
+                            mvn org.sonarsource.scanner.maven:sonar-maven-plugin:5.3.0.6276:sonar \
                             -Dsonar.projectKey=DevOps-AppGestionDesProjets
                         '''
                     }
@@ -52,7 +63,7 @@ pipeline {
         }
 
         stage('Quality Gate') {
-            when { expression { params.FULL_PIPELINE } }
+            when { expression { env.SONAR_UP == 'true' } }
             steps {
                 timeout(time: 5, unit: 'MINUTES') {
                     waitForQualityGate abortPipeline: true
@@ -137,6 +148,9 @@ pipeline {
     }
 
     post {
+        always {
+            junit 'backend/target/surefire-reports/*.xml'
+        }
         success {
             echo 'SUCCESS: Pipeline completed!'
         }
