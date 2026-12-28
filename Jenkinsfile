@@ -96,6 +96,12 @@ pipeline {
             }
         }
 
+        stage('Deploiement frontend') {
+            steps {
+                sh 'sh k8s/deploy-frontend.sh'
+            }
+        }
+
         stage('Verification') {
             steps {
                 sh 'sh k8s/verify.sh "$IMAGE"'

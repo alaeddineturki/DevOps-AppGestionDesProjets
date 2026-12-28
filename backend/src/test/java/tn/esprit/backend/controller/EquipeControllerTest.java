@@ -101,4 +101,23 @@ class EquipeControllerTest {
         mvc.perform(put("/equipe/assign-entreprise/1/5")).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(1));
         mvc.perform(put("/equipe/assign-projet/1/8")).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(1));
     }
+
+    @Test
+    void addKeepsTheLinkToTheEntreprise() throws Exception {
+        when(service.addEquipe(any())).thenReturn(saved);
+
+        mvc.perform(post("/equipe/add").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"nom\":\"Backend\",\"specialite\":\"Java\",\"entreprise\":{\"id\":5}}")).andExpect(status().isOk());
+
+        ArgumentCaptor<Equipe> body = ArgumentCaptor.forClass(Equipe.class);
+        verify(service).addEquipe(body.capture());
+        assertEquals("Java", body.getValue().getSpecialite());
+        assertEquals(5L, body.getValue().getEntreprise().getId());
+    }
+
+    @Test
+    void onlyTheFrontendOriginsAreAllowed() throws Exception {
+        mvc.perform(get("/equipe/all").header("Origin", "http://localhost:30080")).andExpect(status().isOk());
+        mvc.perform(get("/equipe/all").header("Origin", "http://evil.example")).andExpect(status().isForbidden());
+    }
 }
